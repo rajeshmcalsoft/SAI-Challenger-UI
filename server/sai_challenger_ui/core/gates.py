@@ -83,7 +83,7 @@ def check(run, cat, profile, rules):
         elif kind == "full_suite":
             names = {(ct.module, ct.cls, n) for ct in cat.tests for n in ct.names}
             ran = {(t.module, t.cls, t.name) for t in poc}
-            missing = sorted(names - ran)
+            missing = sorted(names - ran, key=lambda m: tuple(p or "" for p in m))  # cls is None for module-level tests
             out.append(RuleResult(rule["id"], title, not missing, f"{len(names) - len(missing)} of {len(names)} ran",
                                   f"all {len(names)}", ["::".join(p for p in m if p) for m in missing][:200]))
         elif kind == "all_tracks":
