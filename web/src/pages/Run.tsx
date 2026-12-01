@@ -478,12 +478,13 @@ export function RunPage({ runId, search }: { runId: string; search: RunSearch })
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const searchRef = useRef<HTMLInputElement>(null);
   const view = search.view ?? "results";
-  const tab = search.tab ?? "results";
   const selected = search.t ?? null;
   const go = (patch: RunSearch, replace = true) => navigate({ to: "/runs/$runId", params: { runId }, search: { ...search, ...patch }, replace });
   const select = (key: string | null) => go({ t: key ?? undefined, view: "results" }, false);
 
   const run = q.data;
+  // Only UI runs have a Console tab: a link to it on a terminal run opens Results.
+  const tab = search.tab === "console" && run && !run.job ? "results" : search.tab ?? "results";
   const tests = run?.tests ?? [];
   const tree = useMemo(() => (run ? buildTree(tests.filter((t) => !t.upstream || filters.q).filter((t) => matches(t, filters, run.causes, run.retries)),
     tab === "causes" ? "cause" : groupBy, sortBy, run.causes) : []), [run, tests, filters, groupBy, sortBy, tab]);
