@@ -5,7 +5,20 @@ Read-only towards SAI-Challenger: runs are started only by core.jobs.Runner, thr
 import threading
 import time
 
-from ..core import catalog, compare, console, explain, gapnotes, gates, history, profiles, reports, selection, testbed
+from ..core import (
+    catalog,
+    compare,
+    console,
+    explain,
+    gapnotes,
+    gates,
+    history,
+    profiles,
+    reports,
+    selection,
+    testbed,
+    testlogs,
+)
 
 
 class AppState:
@@ -15,6 +28,7 @@ class AppState:
         self.lookup = compare.Lookup()
         self.results = history.Results()
         self.index = reports.RunIndex(settings.reports_dir)
+        self.logs = testlogs.LogIndex()  # the per-test logs run_poc.sh writes beside each report
         self._lock = threading.RLock()
         self._profiles, self._profiles_sig = {}, None
         self._cat, self._cat_sig = None, None

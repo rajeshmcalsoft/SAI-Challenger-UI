@@ -78,7 +78,9 @@ const runRoute = createRoute({
   validateSearch: (s: Record<string, unknown>): RunSearch => ({
     t: typeof s.t === "string" && s.t ? s.t : undefined,
     view: s.view === "charts" ? "charts" : undefined,
-    tab: ["causes", "gates", "log"].includes(String(s.tab)) ? (s.tab as RunSearch["tab"]) : undefined,
+    // "log" was the Console tab's name before 1 Dec 2026: old links still open it
+    tab: s.tab === "log" ? "console" : ["causes", "gates", "testlogs", "console"].includes(String(s.tab)) ? (s.tab as RunSearch["tab"]) : undefined,
+    dt: ["log", "history", "targets"].includes(String(s.dt)) ? (s.dt as RunSearch["dt"]) : undefined,
   }),
   component: function RunRoute() {
     const { runId } = runRoute.useParams();

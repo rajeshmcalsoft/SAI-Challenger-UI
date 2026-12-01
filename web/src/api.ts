@@ -93,6 +93,59 @@ export interface RunFull extends RunSummary {
   causes: Cause[];
   gate: Gate;
   retries: Retries | null;
+  logs: { count: number; folder: string; pcaps: number } | null;
+}
+
+/** The per-test logs run_poc.sh writes (server: core/testlogs.py). Shown as written, never changed. */
+export interface LogMeta { file: string; size: number; pcap: string | null; result: string }
+
+export interface TestLog extends LogMeta {
+  text: string;
+  cut: boolean;
+  folder: string;
+  runId: string;
+  key: string;
+  headings: string[];
+  why: string[];
+}
+
+export interface RunLogs {
+  available: boolean;
+  folder: string;
+  index: string | null;
+  cut?: boolean;
+  rows: Record<string, string>;
+  files: { kind: "index" | "rec" | "events"; file: string; size: number; what: string }[];
+  count?: number;
+  pcaps?: { key: string | null; file: string }[];
+  unmatched: string[];
+}
+
+export interface CatalogLogs {
+  rows: { runId: string; target: string; started: string; key: string; param: string | null; result: Result; seconds: number; message: string; file: string; pcap: string | null }[];
+  withoutLog: number;
+  more: number;
+  targets: string[];
+}
+
+/** One frame of a traffic test's pcap (server: core/pcap.py). */
+export interface PcapFrame {
+  n: number; time: string; ts: number; caplen: number; length: number; port: string | null;
+  src: string | null; dst: string | null; vlan: { id: number; pcp: number; dei: number; tpid: string }[];
+  ethertype: string | null; etherName: string | null; summary: string; mld: boolean; hex: string[]; hexCut: boolean;
+}
+
+export interface Packets {
+  file: string; size: number; runId: string; key: string; error: string | null; frames: PcapFrame[];
+  format: "pcap" | "pcapng" | null; linktype: number | null; more: number; cut: boolean; ports: boolean; mld: number;
+}
+
+export function logFileUrl(runId: string, kind: "log" | "pcap" | "index" | "rec" | "events", key?: string, download = false) {
+  const q = new URLSearchParams();
+  if (key) q.set("key", key);
+  if (download) q.set("download", "true");
+  const s = q.toString();
+  return `/api/runs/${encodeURIComponent(runId)}/logs/file/${kind}${s ? `?${s}` : ""}`;
 }
 
 export interface Detail {
@@ -114,6 +167,10 @@ export interface TestPage extends Detail {
   targets: { target: string; runId: string | null; started: string | null; result: Result | null; seconds: number; message: string; gap: TestGap | null; current: boolean }[];
   steps: (TestRow & { needs: string[]; stepName: string; happened: string | null })[] | null;
   scenario: string | null;
+  log: LogMeta | null;
+  runHasLogs: boolean;
+  /** The block under the log's header of a test that didn't pass (FAILED, EXPECTED GAP…), as written. */
+  logWhy: { title: string; lines: string[] } | null;
 }
 
 export interface Charts {
@@ -369,6 +426,32 @@ export const useHistory = (t: { module: string; cls: string | null; name: string
   useQuery({
     queryKey: ["history", t.module, t.cls, t.name],
     queryFn: () => get<History>("/api/tests/history", { module: t.module, cls: t.cls ?? undefined, name: t.name }),
+    enabled,
+  });
+
+export const useTestLog = (runId: string | null, key: string | null, enabled = true) =>
+  useQuery({
+    queryKey: ["testlog", runId, key],
+    queryFn: () => get<TestLog>(`/api/runs/${encodeURIComponent(runId ?? "")}/logs/test`, { key: key ?? "" }),
+    enabled: enabled && !!runId && !!key,
+    staleTime: 60000,
+  });
+
+export const usePackets = (runId: string, key: string, enabled = true) =>
+  useQuery({
+    queryKey: ["packets", runId, key],
+    queryFn: () => get<Packets>(`/api/runs/${encodeURIComponent(runId)}/logs/packets`, { key }),
+    enabled,
+    staleTime: 60000,
+  });
+
+export const useRunLogs = (runId: string, enabled = true) =>
+  useQuery({ queryKey: ["runlogs", runId], queryFn: () => get<RunLogs>(`/api/runs/${encodeURIComponent(runId)}/logs`), enabled });
+
+export const useCatalogLogs = (t: { module: string; cls: string | null; name: string }, enabled: boolean) =>
+  useQuery({
+    queryKey: ["cataloglogs", t.module, t.cls, t.name],
+    queryFn: () => get<CatalogLogs>("/api/tests/logs", { module: t.module, cls: t.cls ?? undefined, name: t.name }),
     enabled,
   });
 

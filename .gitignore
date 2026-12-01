@@ -8,3 +8,4 @@ look/*.html
 look/shots/
 .pytest_cache/
 .ruff_cache/
+.port

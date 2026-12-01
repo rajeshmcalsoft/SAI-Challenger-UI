@@ -13,7 +13,8 @@ a:hover { text-decoration: underline; }
 button { font: inherit; color: inherit; }
 .mono, code, kbd { font-family: var(--font-mono); font-size: var(--fs-s); }
 /* No coding ligatures: "!=" must read as written in test source and messages. */
-.mono, code, kbd, pre, pre *, .eyebrow, .src, .diffview, .diffview *, .t-idline, .tleaf .id, .logbox, .drawer-body {
+.mono, code, kbd, pre, pre *, .eyebrow, .src, .diffview, .diffview *, .t-idline, .tleaf .id, .logbox, .drawer-body,
+.logtext, .logtext *, .lsec-h .ttl, .lsec-h .ttl *, .logfile .name, .ptable, .ptable *, .pbar .mono {
   font-variant-ligatures: none !important; font-feature-settings: "liga" 0, "calt" 0, "zero" 0 !important;
 }
 .muted { color: var(--text-2); }
@@ -384,7 +385,7 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .banner.warn { background: var(--error-tint); color: var(--text); }
 .banner.info { background: var(--accent-bg); color: var(--text); }
 .empty { display: flex; flex-direction: column; align-items: center; gap: var(--s-2); padding: var(--s-8) var(--s-4); color: var(--text-3); text-align: center; }
-.empty svg { width: 24px; height: 24px; }
+.empty > svg { width: 24px; height: 24px; }
 .warn { color: var(--error-text); }
 
 /* ---------------------------------------------------------------- modal (diff viewer) */

@@ -1,5 +1,6 @@
 // One test in one run (C1–C6): header with the full ID and prev/next (A5), result block with the diff viewer (C4),
-// labels (C5), the scenario's steps (C6), and History (C2) and Targets (C3) tabs.
+// labels (C5), the scenario's steps (C6), the test's log as run_poc.sh wrote it (its failure block also in the result
+// block, and the pcap of a traffic test as a Packets table), and History (C2) and Targets (C3) tabs.
 import * as Tabs from "@radix-ui/react-tabs";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -10,10 +11,11 @@ import { CopyButton, Failed, MarkChips, MiniStrip, StatusIcon, StatusPill, dur, 
 import { ATTENTION, LABEL, RESULT_HELP } from "../vocab";
 import { DiffModal } from "./DiffModal";
 import { GapNoteEditor } from "./GapNote";
+import { LogWhy, TestLogPanel } from "./LogView";
 
 export type Nav = { index: number; total: number; prev: (() => void) | null; next: (() => void) | null };
 
-function ResultBlock({ p, target, onDiff }: { p: TestPage; target: string; onDiff: () => void }) {
+function ResultBlock({ p, target, onDiff, onLog }: { p: TestPage; target: string; onDiff: () => void; onLog: () => void }) {
   const t = p.test;
   const [raw, setRaw] = useState(false);
   if (t.result === "pass") return null;
@@ -25,7 +27,11 @@ function ResultBlock({ p, target, onDiff }: { p: TestPage; target: string; onDif
         {p.recorded && <div className="faint small" style={{ marginTop: 4 }}>Pattern <code>{p.recorded.pattern}</code></div>}
         {!p.recorded && <div className="warn small" style={{ marginTop: 4 }}>Not in the current {target}.json: xfail was called inside the test. Gaps belong in the profile.</div>}
         {t.gap && <div style={{ marginTop: 8 }}><GapNoteEditor target={target} pattern={t.gap.pattern} note={t.gap.note} /></div>}
-        <div className="actions">{p.diff && <button type="button" className="btn sm flat" onClick={onDiff}>Show difference</button>}</div>
+        {p.logWhy && <LogWhy why={p.logWhy} file={p.log?.file} />}
+        <div className="actions">
+          {p.diff && <button type="button" className="btn sm flat" onClick={onDiff}>Show difference</button>}
+          {p.log && <button type="button" className="btn sm flat" onClick={onLog}><I.file />Open the test log</button>}
+        </div>
       </div>
     );
   }
@@ -43,8 +49,10 @@ function ResultBlock({ p, target, onDiff }: { p: TestPage; target: string; onDif
       <div className="bt">{title}</div>
       {t.message && <pre>{t.message}</pre>}
       <span className="copy"><CopyButton text={t.message || title} label="Copy the message" /></span>
+      {p.logWhy && <LogWhy why={p.logWhy} file={p.log?.file} />}
       <div className="actions">
         {p.diff && <button type="button" className="btn sm flat" onClick={onDiff}>Show difference</button>}
+        {p.log && <button type="button" className="btn sm flat" onClick={onLog}><I.file />Open the test log</button>}
         {p.raw && <button type="button" className="btn sm ghost" onClick={() => setRaw(!raw)}>{raw ? "Hide" : "Show"} the full text pytest wrote</button>}
       </div>
       {raw && <div className="raw"><pre>{p.raw}</pre></div>}
@@ -92,12 +100,14 @@ function Steps({ p, onOpen }: { p: TestPage; onOpen: (key: string) => void }) {
   );
 }
 
-function Overview({ p, target, retries, onOpen }: { p: TestPage; target: string; retries?: Retries | null; onOpen: (key: string) => void }) {
+function Overview({ p, target, retries, onOpen, onLog }: {
+  p: TestPage; target: string; retries?: Retries | null; onOpen: (key: string) => void; onLog: () => void;
+}) {
   const [diffOpen, setDiffOpen] = useState(false);
   const attempts = retries?.tests[p.test.key];
   return (
     <>
-      <ResultBlock p={p} target={target} onDiff={() => setDiffOpen(true)} />
+      <ResultBlock p={p} target={target} onDiff={() => setDiffOpen(true)} onLog={onLog} />
       {p.hint && (
         <div className="section">
           <div className="hint"><span><b>Hint:</b> {p.hint.text}</span>{p.hint.action && <button className="btn sm" type="button" disabled title="Comes with the action buttons">{p.hint.action}</button>}</div>
@@ -186,13 +196,17 @@ function TargetsTab({ p }: { p: TestPage }) {
   );
 }
 
-export function TestDetail({ runId, target, testKey, row, nav, retries, onOpen, live = false }: {
+export type DetailTab = "overview" | "log" | "history" | "targets";
+
+export function TestDetail({ runId, target, testKey, row, nav, retries, onOpen, live = false, tab: shown, onTab }: {
   runId: string; target: string; testKey: string; row?: TestRow; nav: Nav; retries?: Retries | null;
-  onOpen: (key: string) => void; live?: boolean;
+  onOpen: (key: string) => void; live?: boolean; tab?: DetailTab; onTab?: (tab: DetailTab) => void;
 }) {
   const q = useTestPage(runId, testKey, !live);
   const openSheet = useRunSheet();
-  const [tab, setTab] = useState("overview");
+  const [own, setOwn] = useState<DetailTab>("overview");
+  const tab = shown ?? own;
+  const setTab = (v: DetailTab) => (onTab ? onTab(v) : setOwn(v));
   const p = q.data && q.data.test.key === testKey ? q.data : null;
   const t = p?.test ?? row;
   if (!t) return q.error ? <Failed error={q.error} /> : <div className="pane-empty">Loading…</div>;
@@ -225,13 +239,18 @@ export function TestDetail({ runId, target, testKey, row, nav, retries, onOpen, 
       {live ? (
         <div className="block r-none"><div className="bt">While the run is live</div><div className="bt-sub muted">{t.message || "No message yet."} The details come from the JUnit report when the run ends.</div></div>
       ) : !p ? (q.error ? <Failed error={q.error} /> : <div className="pane-empty">Loading…</div>) : (
-        <Tabs.Root value={tab} onValueChange={setTab}>
+        <Tabs.Root value={tab} onValueChange={(v) => setTab(v as DetailTab)}>
           <Tabs.List className="tabs" aria-label="About this test">
             <Tabs.Trigger value="overview">Overview</Tabs.Trigger>
+            <Tabs.Trigger value="log" title={p.log ? p.log.file : "No log for this test in this run"}>Log{!p.log && <span className="count">0</span>}</Tabs.Trigger>
             <Tabs.Trigger value="history">History <span className="count">{p.history.rows.length}</span></Tabs.Trigger>
             <Tabs.Trigger value="targets">Targets <span className="count">{p.targets.filter((x) => x.result).length}</span></Tabs.Trigger>
           </Tabs.List>
-          <Tabs.Content value="overview"><Overview p={p} target={target} retries={retries} onOpen={onOpen} /></Tabs.Content>
+          <Tabs.Content value="overview"><Overview p={p} target={target} retries={retries} onOpen={onOpen} onLog={() => setTab("log")} /></Tabs.Content>
+          <Tabs.Content value="log">
+            <TestLogPanel runId={runId} testKey={p.test.key} hasLog={!!p.log} runHasLogs={p.runHasLogs}
+              onRerun={p.test.upstream ? undefined : () => openSheet({ targets: [target], what: "pick", tests: [key] })} />
+          </Tabs.Content>
           <Tabs.Content value="history"><HistoryTab p={p} target={target} runId={runId} /></Tabs.Content>
           <Tabs.Content value="targets"><TargetsTab p={p} /></Tabs.Content>
         </Tabs.Root>

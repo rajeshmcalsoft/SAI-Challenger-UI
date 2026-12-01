@@ -186,6 +186,44 @@ def create_app(settings=None, dist=DEFAULT_DIST):
             raise HTTPException(404, f"no {kind} report for {run_id}")
         return FileResponse(path)
 
+    # The per-test logs run_poc.sh writes beside each report: shown as written, never changed. Paths come only
+    # from the server's own scan of the run's folder (core.testlogs), never from the request.
+
+    @app.get("/api/runs/{run_id}/logs")
+    def run_logs(run_id: str):
+        return serialize.run_logs(state, run_or_404(run_id))
+
+    @app.get("/api/runs/{run_id}/logs/test")
+    def test_log(run_id: str, key: str):
+        out = serialize.test_log(state, run_or_404(run_id), key)
+        if out is None:
+            raise HTTPException(404, f"no test log for {key} in {run_id}")
+        return out
+
+    @app.get("/api/runs/{run_id}/logs/packets")
+    def test_packets(run_id: str, key: str):
+        """The frames of a traffic test's pcap, decoded for the Packets panel (core.pcap)."""
+        out = serialize.packets(state, run_or_404(run_id), key)
+        if out is None:
+            raise HTTPException(404, f"no pcap for {key} in {run_id}")
+        return out
+
+    @app.get("/api/runs/{run_id}/logs/file/{kind}")
+    def log_file(run_id: str, kind: str, key: str | None = None, download: bool = False):
+        """kind: log or pcap (with key), or index, rec, events (the run's)."""
+        logs = state.logs.of(run_or_404(run_id))
+        path = None
+        if logs and kind in ("log", "pcap"):
+            log = logs.by_key.get(key or "")
+            path = (log.path if kind == "log" else log.pcap) if log else None
+        elif logs:
+            path = {"index": logs.index, "rec": logs.rec, "events": logs.events}.get(kind)
+        if path is None or not path.is_file():
+            raise HTTPException(404, f"no {kind} file for {run_id}")
+        binary = kind == "pcap"
+        return FileResponse(path, media_type="application/vnd.tcpdump.pcap" if binary else "text/plain; charset=utf-8",
+                            filename=path.name, content_disposition_type="attachment" if binary or download else "inline")
+
     def pick(ids):
         latest = [r for r in state.latest().values() if r]
         if not ids:
@@ -249,6 +287,13 @@ def create_app(settings=None, dist=DEFAULT_DIST):
             out[target] = {"runs": [{"id": rid, "result": r.value} for rid, r in hist],
                            "gap": {"pattern": gap[0], "reason": gap[1]} if gap else None}
         return out
+
+    @app.get("/api/tests/logs")
+    def catalogue_test_logs(module: str, name: str, cls: str | None = None):
+        """Every run of one catalogue test that has a log, on every target, newest first."""
+        if state.catalogue().find(module, cls, name) is None:
+            raise HTTPException(404, f"no test {module}::{cls or ''}::{name}")
+        return serialize.catalog_logs(state, module, cls, name)
 
     # ------------------------------------------------------------------ runs from the UI
 
