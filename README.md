@@ -44,6 +44,10 @@ cd server
 
 Open http://127.0.0.1:8770 in a browser. The server listens on this machine only by default.
 
+Or run `./start.sh` from anywhere: it starts the server in the background on :8770, or restarts it if it is
+already running (`PORT=8790 ./start.sh` for another port). It logs to
+`~/.local/state/sai-challenger-ui/server-<port>.log` and serves the web app as last built.
+
 If your SAI-Challenger checkout is not in `~/SAI-Challenger`, set its path first:
 
 ```bash

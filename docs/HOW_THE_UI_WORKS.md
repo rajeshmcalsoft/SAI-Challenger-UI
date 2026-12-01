@@ -1513,6 +1513,12 @@ cd ../server && .venv/bin/sai-challenger-ui --port 8770
 # open http://127.0.0.1:8770
 ```
 
+`./start.sh` does the second line in the background, and restarts the server if it is already running on that port
+(`PORT=8790 ./start.sh` for another). It logs to `~/.local/state/sai-challenger-ui/server-<port>.log` and doesn't
+rebuild the web app. A running test keeps going across the restart; queued jobs are dropped (§3.8, step 5). If you reach
+the UI through a VS Code port forward and it stays on "Loading…" after a restart, forward port 8770 again in the
+Ports panel.
+
 Test:
 
 ```bash
