@@ -1,6 +1,7 @@
 # How the SAI Conformance UI works
 
-Status: **draft for review** · 19 Nov 2026 · describes the code in this repository as of this date.
+Status: **draft for review** · 19 Nov 2026, updated 1 Dec 2026 (test logs and packets, section 3.15) · describes the
+code in this repository as of that date.
 "SAI Conformance" is a working name.
 
 **TL;DR**
@@ -14,6 +15,8 @@ Status: **draft for review** · 19 Nov 2026 · describes the code in this reposi
   and there's no way to see who is using a target.
 - **Where it stands.**
   - Reading, comparing and charting every past run works.
+  - Each test's own log, which `run_poc.sh` writes since 26 Nov 2026, shows beside its result, with a packets table
+    for traffic tests.
   - Starting runs works, but has been tested only against a stand-in script so far. The first real run from the UI
     is the next checkpoint (CP6).
   - Editing target profiles, vendor onboarding, developer tools and multi-user mode are later phases, not built.
@@ -232,6 +235,8 @@ packages needed are the web server itself (FastAPI, uvicorn) and the test tools 
 | `tests/poc/test_*.py` in the checkout | Read | The test catalogue (read as text, never imported or run) |
 | `tests/poc/targets/*.json` | Read | Profiles: ports, lock, expected gaps |
 | `tests/poc/reports/*.xml`, `*.html` | Read | Every run's results |
+| `tests/poc/reports/<run>/` | Read | One `.log` per test, a `.pcap` per traffic test, and the run's `_index.log` (section 3.15) |
+| `tests/poc/reports/<run>.rec`, `<run>.events.jsonl` | Read | Every SAI call of the run, and the raw events the logs are made from; served as files |
 | `tests/poc/reports/` | Written **by `run_poc.sh`**, not by the UI | The reports of runs the UI started |
 | `docker ps -a` | Read | Is each target's container running? |
 | `/proc/locks`, `/proc/<pid>/` | Read | Who holds each target's lock, and since when |
@@ -468,7 +473,8 @@ that are queued or running, and the light or dark theme switch.
   - **Rerun**: failed only, everything that needs attention, the same tests, or the full suite. Each one opens the
     run sheet already filled in;
   - **Export**: the conformance report (open or download), the Markdown summary (copy or open), and the files
-    `run_poc.sh` wrote (pytest HTML, JUnit XML, and the console log for a UI run).
+    `run_poc.sh` wrote (pytest HTML, JUnit XML, the test logs' index, every SAI call as `.rec`, and the console
+    output of a UI run).
 - **Results tab:**
   - a stats row and the result strip, with chips for changes against earlier runs;
   - search, and filters for Flaky, Transition, Cause and Gap kind;
@@ -479,7 +485,9 @@ that are queued or running, and the light or dark theme switch.
   - `j`/`k` to move between tests and `/` to search.
 - **Causes tab:** the groups from section 3.11.
 - **Gates tab:** each rule with actual against expected, and the tests that break it.
-- **Run log tab:** the console of a UI run.
+- **Test logs tab:** the run's log files and its index; a test's line opens that test's log (section 3.15).
+- **Console tab:** what `run_poc.sh` printed during a UI run. It was called "Run log" until 1 Dec 2026; it was
+  renamed so it isn't confused with the test logs.
 - **Charts view:**
   - current status;
   - status over the last runs;
@@ -493,13 +501,16 @@ that are queued or running, and the light or dark theme switch.
 - The readable title and the full test ID with a copy button. Previous and next ("14/93").
 - **Overview tab:**
   - the result with its message;
-  - "Show difference" when both values are known;
+  - the failure block from the test's log, as written: where it failed, what came back, and the last SAI call the
+    target refused with its status;
+  - "Show difference" when both values are known, and "Open the test log";
   - the hint;
   - retries;
   - labels (markers, file, class, parameter, gap pattern, level, kind);
   - "What it checks" (the docstring);
   - the scenario's steps;
   - five lines of source around the failing line.
+- **Log tab:** the test's log as `run_poc.sh` wrote it, and for a traffic test the **Packets** table (section 3.15).
 - **History tab:** this test on this target over past runs, "passed n of m".
 - **Targets tab:** the same test on every target.
 - **Rerun this test.**
@@ -525,8 +536,11 @@ that are queued or running, and the light or dark theme switch.
 
 - The catalogue as a Track › file › test tree.
 - Each test shows its newest result on every target.
-- The detail pane shows the docstring, the labels (track, file and line, level, kind, markers) and the test's recent
-  results on each target.
+- The detail pane has two tabs:
+  - **Overview:** the docstring, the labels (track, file and line, level, kind, markers) and the test's recent
+    results on each target;
+  - **Logs:** every run of the test that has a log, on every target, newest first, with the chosen run's log (and
+    packets) below.
 
 **Exports**
 
@@ -569,6 +583,97 @@ that are queued or running, and the light or dark theme switch.
   to the sky blue.
 - **Shape as well as colour** (● ■ ▲ ◆ ◇ ○), so results read correctly in greyscale and for colour-blind readers.
 - **Dark by default**, with a fully designed light theme one click away. Exports are always light.
+
+### 3.15 Test logs and packets
+
+Since 26 Nov 2026 (SAI-Challenger PR #22), every `run_poc.sh` run writes a plain-text log per test: its header and
+result, the test bed, set-up, every SAI call the test made, the checks, and the clean-up. The UI shows these files;
+it never writes or rewrites them.
+
+**What `run_poc.sh` leaves beside each report**
+
+| File | What it is | Where the UI shows it |
+|---|---|---|
+| `<run>/<profile>-<mmdd-hhmm>_<NN>_<test>.log` | One test's log | Test detail › Log; Tests › Logs |
+| `<run>/…_<NN>_<test>.pcap` | The frames the sniffer saw during a traffic test | The Packets table, and a download |
+| `<run>/<profile>-<mmdd-hhmm>_index.log` | The run's header and one line per test | Run › Test logs |
+| `<run>.rec` | Every SAI call of the run, in `sairedis.rec` grammar | Run › Test logs; Export |
+| `<run>.events.jsonl` | The raw events the logs are made from | Run › Test logs (open or download) |
+
+**How a log is matched to its test**
+
+- The server scans the run's folder (`core/testlogs.py`). It reads the `TEST` and `FILE` lines at the top of each
+  log and matches them to the test with the same module and name in the JUnit report. If two tests share both, the
+  `RUN … test N of M` position decides. File names are not used to match.
+- The scan is cached per run and done again when the folder or its index changes.
+- Only files the scan found are served. Nothing from a request is used as a path.
+
+**Endpoints** (all read only)
+
+| Endpoint | What it returns |
+|---|---|
+| `/api/runs/<run>/logs` | The Test logs tab: the index as written, which index line opens which test, the run's other files |
+| `/api/runs/<run>/logs/test?key=` | One test's log as written, with the headings the viewer folds at |
+| `/api/runs/<run>/logs/packets?key=` | A traffic test's frames, decoded for the Packets table |
+| `/api/runs/<run>/logs/file/<kind>` | A file as written: `log` or `pcap` (with `key=`), or the run's `index`, `rec`, `events` |
+| `/api/tests/logs?module=&name=` | Every run of one test that has a log, on every target |
+
+The test detail (`/api/runs/<run>/detail`) also carries the log's file name and its failure block.
+
+**Reading a log**
+
+- The **Log** tab has two views:
+  - **Sections:** the log folded at its own headings, like Allure's step tree. Each heading shows a status icon
+    worked out from the text and a one-line summary. The part that went wrong, the test body, clean-up and checks
+    start open. The test bed and set-up (the long switch init) start folded.
+  - **Whole file:** the file top to bottom.
+- Both views have find (with Enter and Shift+Enter between matches), wrap on or off, copy, open as text and
+  download.
+- Only result words get colour (`PASS`, `FAIL`, `FAIL (expected gap)`, `ERROR (…)`, `setup: PASSED`). A status the
+  target returned (`-> status INVALID_PARAMETER`) is bold. Nothing in the text is reworded.
+- A link with `?dt=log` opens a test straight on its Log tab. The tab stays open while you move with `j` and `k`.
+
+**The failure block in the Overview**
+
+The JUnit message has only the assertion. The log also writes a block under its header when a test doesn't pass:
+
+```
+EXPECTED GAP
+  profile says     Duplicate VLAN returns INVALID_PARAMETER, expected ITEM_ALREADY_EXISTS (strict)
+  where            test_poc_l2.py:79  assert status == EXISTS, f"duplicate VLAN {VLAN_ID} returned {status}"
+  got              AssertionError: duplicate VLAN 20 returned SAI_STATUS_INVALID_PARAMETER
+  last failed call npu.create(VLAN, VLAN_ID=20) -> status INVALID_PARAMETER
+```
+
+The Overview shows this block, as written, inside the result block, for a Fail, an error, an Expected gap and a Gap
+now passes. The last failed call is usually the answer to "is this the target or the test?". The server reads it
+from the log (`testlogs.why_block`); a Pass has none and none is looked for.
+
+**The Packets table**
+
+- For a traffic test with a pcap, the Log tab starts with a **Packets** table. It has one row per frame, in the
+  order the sniffer saved them:
+  - time;
+  - bytes;
+  - source → destination MAC;
+  - VLAN tag ("untagged", or the VLAN ID in bold, with the priority when it isn't 0);
+  - ethertype;
+  - a one-line summary in the log's own notation (`192.168.0.1->10.0.0.1 ttl 64 TCP 1234->80 [S]`).
+- Clicking a row shows the frame's bytes in hex.
+- This is how the VLAN tag push (an untagged frame in, a `vlan 20` frame out) can be shown without Wireshark.
+- **Hide MLD frames** appears when the pcap holds any. It uses the same rule as the PoC's MLD filter: ICMPv6 type
+  130, 131, 132 or 143, after any VLAN tags and IPv6 extension headers.
+- The server reads the pcap itself, in plain Python (`core/pcap.py`), with no scapy or tshark. It reads classic pcap
+  and pcapng.
+- **No port column today.** `run_poc.sh` saves the capture with scapy's `wrpcap`. That is a classic pcap, which has
+  no interface field, so the file can't say which veth (PTF port) saw a frame. The log's "Send and check" lines name
+  the ports. If the capture were saved as pcapng with interface names, a Port column would appear with no UI change.
+- In split view the summary moves to a second line under each frame, so the table fits the pane.
+
+**Runs with no logs**
+
+Runs from before 26 Nov 2026, or runs with `-p no:poc_testlog`, have no logs. The Log tab and the Test logs tab say
+so and offer to rerun the same tests. The Tests page counts the earlier runs of a test that have no log.
 
 ---
 
@@ -684,7 +789,8 @@ Goal: the existing scripts give a UI what it needs, while the terminal keeps wor
 - **Why this way:** the console is meant for people; an event file is meant for programs. The hook is not
   target-specific, so it is allowed under the rules.
 - **Status:** On hold. The UI reads the `-v` console lines instead (section 3.9), and the XML file confirms everything
-  at the end.
+  at the end. SAI-Challenger PR #22 (26 Nov 2026) now writes `<run>.events.jsonl` line by line during every run. The
+  UI serves that file but doesn't read it for the live view yet.
 
 **0.6 Commit the helper scripts**
 
@@ -818,8 +924,8 @@ Goal: run, read and record gaps from the browser, on your own checkout, for all 
 
 **1.10 Live run page**
 
-- **Status:** Done, from the console (section 3.9). Not yet done:
-  - the packets panel (capture summaries);
+- **Status:** Done, from the console (section 3.9). The packets panel was built on 1 Dec 2026, in the test's Log
+  tab (section 3.15). Not yet done:
   - the export zip;
   - Cancel (0.10).
 
@@ -1019,6 +1125,7 @@ not fit.
 | Area | State |
 |---|---|
 | Reading every past run, plain words, hints, history marks, causes, gates, charts | Done |
+| Test logs: Log tab, Test logs tab, Tests › Logs, the failure block in the Overview, the Packets table | Done (30 Nov and 1 Dec 2026) |
 | Matrix, run diff, gap register (with kinds), tests catalogue | Done |
 | HTML conformance report and Markdown summary | Done |
 | Starting runs (sheet, queue, live page, repeat, retry failures) | Built and unit-tested; **first real run (CP6) waits for the owner** |
@@ -1026,7 +1133,7 @@ not fit.
 | Phase 0 changes to SAI-Challenger | On hold until requested; the UI works without them |
 | Editing profiles (adding and removing gaps) | Not started: after CP6, with the go-ahead |
 | Coverage report, vendor onboarding, developer tools, shared mode | Not started |
-| Checks | 62 server unit tests pass; `ruff` clean; the TypeScript check and the web build pass |
+| Checks | 80 server unit tests pass; `ruff` clean; the TypeScript check and the web build pass |
 
 ---
 
@@ -1170,8 +1277,18 @@ start-up.
 The results themselves stay in the report file `run_poc.sh` writes.
 
 **Where is the console output of a UI run?**
-In `~/.local/state/sai-challenger-ui/jobs/<job id>.log`, and in the Run log tab. Terminal runs have no saved console
-(the planned `.log` next to the report needs step 0.4).
+In `~/.local/state/sai-challenger-ui/jobs/<job id>.log`, and in the run's Console tab. Terminal runs have no saved
+console (the planned `.log` next to the report needs step 0.4). Every run, from a terminal or the UI, does have its
+per-test logs (section 3.15).
+
+**What is the difference between the Console and the test logs?**
+- The **Console** is what `run_poc.sh` printed while a UI run went, kept by the UI. Terminal runs have none.
+- The **test logs** are files `run_poc.sh` writes for every run: one per test, plus an index. They record every SAI
+  call and check, so they are the place to look when a test fails.
+
+**Why does the Packets table have no port column?**
+The capture is saved as a classic pcap, which has no interface field (section 3.15). The log's "Send and check" lines
+say which port sent and which received.
 
 ### Safety and data
 
@@ -1241,14 +1358,16 @@ signal.
 ### Status and limits
 
 **What exactly has been tested?**
-62 unit tests on the server, covering:
+80 unit tests on the server, covering:
 - report parsing and parity with `summarize.py`;
 - the gap rule;
 - the catalogue;
 - planning and refusal of unknown input;
 - the queue, including a full run against a stand-in `run_poc.sh`, waiting on a held lock, the request guard, the
   one-owner rule and restart behaviour;
-- the history marks, causes, gates, gap kinds, exports and Retry failures.
+- the history marks, causes, gates, gap kinds, exports and Retry failures;
+- the test logs (matching, the index, the failure block, every endpoint, path tricks) and the pcap reader (classic
+  pcap in both byte orders, pcapng with interface names, cut-short files, VLAN tags, MLD).
 
 Every page was also checked in a headless browser against the real reports, in both themes.
 
@@ -1260,7 +1379,8 @@ Start one saivs run from the UI, run the same command from a terminal, and compa
 
 **What is known to be incomplete?**
 - No Cancel.
-- No packets panel or export zip.
+- No export zip.
+- No port in the Packets table, because the pcap doesn't record it.
 - No profile editing.
 - The difference viewer appears only when the message carries both values.
 - The old static look preview (`python -m sai_challenger_ui.preview`) still uses the first look.
@@ -1300,6 +1420,10 @@ Start one saivs run from the UI, run the same command from a terminal, and compa
 | **Step scenario** | Numbered tests that build on each other; later steps need earlier ones |
 | **Upstream test** | A test from SAI-Challenger itself, not from `tests/poc` |
 | **PTF** | The packet test framework used to send and check packets |
+| **Test log** | The plain-text `.log` `run_poc.sh` writes for each test since 26 Nov 2026 |
+| **Failure block** | The lines under a test log's header when the test didn't pass: where, got, last failed call |
+| **pcap** | A packet capture file; traffic tests save one beside their log |
+| **`.rec`** | Every SAI call of a run, in the `sairedis.rec` format |
 | **MLD** | IPv6 Multicast Listener Discovery; saivpp's own MLD packets are filtered out in traffic tests |
 | **pytest marker** | A label on a test (`l2`, `traffic`, `negative`) used to select and group tests |
 | **Node ID** | pytest's full name of a test: `file.py::Class::test_name[param]` |
@@ -1348,19 +1472,21 @@ server/
       console.py              live progress from pytest -v console lines
       jobs.py                 the queue per lock, starting and following run_poc.sh
       exports.py              one-file HTML report, Markdown summary
+      testlogs.py             the per-test logs beside each report, matched to tests; the failure block
+      pcap.py                 a traffic test's pcap read frame by frame (classic pcap and pcapng)
     api/
       app.py                  every /api endpoint, the request guard, static serving
       state.py                cached profiles, runs, catalogue, docker state
       serialize.py            core objects → JSON for the web app
     preview/                  the old static look preview (checkpoint CP5); out of date
-  tests/                      62 unit tests (host only; no target, container or lock)
+  tests/                      80 unit tests (host only; no target, container or lock)
 web/
   src/main.tsx                routes and the top bar
   src/api.ts                  types, data hooks and polling intervals
   src/RunSheet.tsx            the run sheet
   src/Activity.tsx            the top bar's activity chip and finished messages
   src/pages/                  Targets, Runs, Run, Job (live run), Compare, Tests
-  src/components/             TestTree, TestDetail, DiffModal, GapNote
+  src/components/             TestTree, TestDetail, DiffModal, GapNote, LogView (log viewer, failure block, Packets)
   src/charts.tsx              the SVG charts
   src/ui.tsx, icons.tsx       shared pieces (donut, pills, strip, marks) and icons
   src/styles/                 tokens.css (colours, sizes), look.css, app.css
