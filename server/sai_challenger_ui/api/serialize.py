@@ -12,10 +12,12 @@ from ..core import (
     gates,
     history,
     jobs,
+    pcap,
     profiles,
     reports,
     runview,
     testbed,
+    testlogs,
 )
 from ..core.vocab import Result, count_parts
 
@@ -171,7 +173,7 @@ def run_full(state, run):
                 upstreamTests=len(run.tests) - poc, since=since, groups=groups(state, run, cat, fwd, ctx),
                 tests=[test_row(cat, t, ctx) for t in run.tests], marks=marks_summary(marks),
                 causes=causes_list(state, run), gate=gate_of(state, run, cat, prof), retries=retries_of(state, run),
-                job=job_meta(job) if job else None)
+                job=job_meta(job) if job else None, logs=logs_meta(state.logs.of(run)))
 
 
 def groups(state, run, cat, fwd, ctx=None):
@@ -266,6 +268,8 @@ def test_page(state, run, t):
                               stepName=st.step["name"] if st.step else "",
                               happened=explain.what_happened(x.result, x.message, x.detail)))
     diff = explain.expected_actual(t.message, t.detail) if t.result is not Result.PASS else None
+    logs = state.logs.of(run)
+    log = logs.by_key.get(t.key) if logs else None
     return dict(
         detail(d), test=test_row(cat, t, ctx),
         diff={"expected": diff[0], "actual": diff[1]} if diff else None,
@@ -274,7 +278,103 @@ def test_page(state, run, t):
                            "seconds": round(h.seconds, 3), "message": h.message} for h in rows],
                  "passed": passed, "counted": counted},
         targets=targets, steps=steps, scenario=sc.title if sc else None,
+        log=log_dict(log), runHasLogs=bool(logs and logs.logs),
+        # the log's own account of what went wrong (the refused SAI call and its status), for the result block
+        logWhy=testlogs.why_block(log.path) if log and t.result is not Result.PASS else None,
     )
+
+
+# ---------------------------------------------------------------------------------------------- test logs
+
+def logs_meta(logs):
+    """What the Run page needs to show its Test logs tab: None when run_poc.sh wrote no logs for this run."""
+    if not logs:
+        return None
+    return {"count": len(logs.logs), "folder": logs.folder.name, "pcaps": len(logs.pcaps)}
+
+
+def log_dict(log):
+    if log is None:
+        return None
+    return {"file": log.path.name, "size": log.size, "pcap": log.pcap.name if log.pcap else None, "result": log.result}
+
+
+def run_logs(state, run):
+    """The Test logs tab: the run's index as written, which of its rows open which test, and the other files."""
+    logs = state.logs.of(run)
+    if not logs:
+        return {"available": False, "folder": testlogs.folder_of(run).name, "index": None, "rows": {}, "files": [],
+                "unmatched": []}
+    text, cut = testlogs.read_text(logs.index) if logs.index else ("", False)
+    files = []
+    if logs.index:
+        files.append({"kind": "index", "file": logs.index.name, "size": logs.index.stat().st_size,
+                      "what": "Run header and one line per test"})
+    if logs.rec:
+        files.append({"kind": "rec", "file": logs.rec.name, "size": logs.rec.stat().st_size,
+                      "what": "Every SAI call of the run, in sairedis.rec grammar"})
+    if logs.events:
+        files.append({"kind": "events", "file": logs.events.name, "size": logs.events.stat().st_size,
+                      "what": "The raw events every log is made from"})
+    return {
+        "available": True, "folder": logs.folder.name, "index": text, "cut": cut,
+        "rows": testlogs.index_rows(text, logs) if text else {},
+        "files": files, "count": len(logs.logs),
+        "pcaps": [{"key": x.key, "file": x.pcap.name} for x in logs.logs if x.pcap],
+        "unmatched": [x.path.name for x in logs.logs if not x.key],
+    }
+
+
+def test_log(state, run, key):
+    """One test's .log, as written. None when the run has no log for it."""
+    logs = state.logs.of(run)
+    log = logs.by_key.get(key) if logs else None
+    if log is None:
+        return None
+    text, cut = testlogs.read_text(log.path)
+    return dict(log_dict(log), text=text, cut=cut, folder=logs.folder.name, runId=run.id, key=key,
+                headings=list(testlogs.HEADINGS), why=list(testlogs.WHY_HEADINGS))
+
+
+def packets(state, run, key):
+    """The Packets panel: the frames of one traffic test's pcap. None when the test has no pcap in this run."""
+    logs = state.logs.of(run)
+    log = logs.by_key.get(key) if logs else None
+    if log is None or log.pcap is None:
+        return None
+    out = {"file": log.pcap.name, "size": log.pcap.stat().st_size, "runId": run.id, "key": key}
+    try:
+        cap = pcap.read(log.pcap)
+    except (pcap.PcapError, OSError) as e:
+        return dict(out, error=str(e), frames=[], format=None, linktype=None, more=0, cut=False, ports=False, mld=0)
+    frames = pcap.frames_json(cap)
+    return dict(out, error=None, frames=frames, format=cap.format, linktype=cap.linktype, more=cap.more, cut=cap.cut,
+                ports=cap.ports, mld=sum(f["mld"] for f in frames))
+
+
+def catalog_logs(state, module, cls, name, limit=300):
+    """Every run of one catalogue test (all its variants, on every target) that has a log, newest first."""
+    rows, without, total = [], set(), 0
+    for run in state.runs():
+        found = state.lookup.results(run).get((module, cls, name))
+        if not found:
+            continue
+        logs = state.logs.of(run)
+        if not logs:  # run_poc.sh wrote no logs for this run (before PR #22, or -p no:poc_testlog)
+            without.add(run.id)
+            continue
+        for x in found:
+            log = logs.by_key.get(x.key)
+            if log is None:
+                continue
+            total += 1
+            if len(rows) < limit:
+                rows.append({"runId": run.id, "target": run.target, "started": iso(run.started), "key": x.key,
+                             "param": x.param, "result": x.result.value, "seconds": round(x.seconds, 3),
+                             "message": (x.message.splitlines() or [""])[0][:200], "file": log.path.name,
+                             "pcap": log.pcap.name if log.pcap else None})
+    return {"rows": rows, "withoutLog": len(without), "more": total - len(rows),
+            "targets": sorted({r["target"] for r in rows}, key=compare.column_key)}
 
 
 def charts(state, run):

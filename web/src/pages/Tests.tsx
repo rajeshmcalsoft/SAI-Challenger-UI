@@ -1,11 +1,13 @@
 // Tests (design §6.7): the suite as read from tests/poc/test_*.py, as a Track › file › test tree with each target's
-// latest result, and the test beside it (split, A2).
+// latest result, and the test beside it (split, A2): Overview, and Logs, every run of the test that has a log.
+import * as Tabs from "@radix-ui/react-tabs";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
-import { useCatalogue, useHistory, type CatalogTest } from "../api";
+import { useCatalogLogs, useCatalogue, useHistory, type CatalogTest } from "../api";
+import { TestLogPanel } from "../components/LogView";
 import { I } from "../icons";
 import { useRunSheet } from "../RunSheet";
-import { CopyButton, Crumbs, Failed, Help, Loading, MiniStrip, PillBar, StatusIcon, useLocal } from "../ui";
+import { CopyButton, Crumbs, Empty, Failed, Help, Loading, MiniStrip, PillBar, StatusIcon, dur, useLocal, when } from "../ui";
 import { LABEL, worst, type Result } from "../vocab";
 import { useListKeys } from "./Run";
 
@@ -59,8 +61,85 @@ function HistoryRows({ t, targets }: { t: CatalogTest; targets: string[] }) {
   );
 }
 
+/** Logs (C7-like): every run of this test that has a log, on every target and variant, newest first; one open below. */
+function CatalogLogs({ t }: { t: CatalogTest }) {
+  const q = useCatalogLogs(t, true);
+  const openSheet = useRunSheet();
+  const [target, setTarget] = useState("");
+  const [variant, setVariant] = useState("");
+  const [sel, setSel] = useState<string | null>(null);
+  if (q.isPending) return <Loading what="the logs" />;
+  if (q.error || !q.data) return <Failed error={q.error} />;
+  const d = q.data;
+  if (!d.rows.length) {
+    return (
+      <Empty icon={<I.file />}>
+        <div>No run of this test has a log yet. run_poc.sh writes one log per test since 26 Nov 2026 (SAI-Challenger PR #22)
+          {d.withoutLog ? `; the ${d.withoutLog} run${d.withoutLog === 1 ? "" : "s"} of it so far came before that` : ""}.</div>
+        <div style={{ marginTop: 12 }}><button type="button" className="btn sm" onClick={() => openSheet({ what: "pick", tests: [keyOf(t)] })}><I.play />Run this test…</button></div>
+      </Empty>
+    );
+  }
+  const variants = [...new Set(d.rows.map((r) => r.param).filter((v): v is string => v !== null))];
+  const rows = d.rows.filter((r) => (!target || r.target === target) && (!variant || r.param === variant));
+  const id = (r: { runId: string; key: string }) => `${r.runId}|${r.key}`;
+  // Until one is picked: the newest log of a run where the test ran (a skip's log says little).
+  const cur = rows.find((r) => id(r) === sel) ?? rows.find((r) => r.result !== "skipped") ?? rows[0];
+  const n = (x: string) => d.rows.filter((r) => r.target === x && (!variant || r.param === variant)).length;
+  return (
+    <>
+      <div className="filters">
+        <span className="seg" role="group" aria-label="Target">
+          <button type="button" aria-pressed={target === ""} onClick={() => setTarget("")}>All targets <span className="count">{d.rows.filter((r) => !variant || r.param === variant).length}</span></button>
+          {d.targets.map((x) => <button key={x} type="button" aria-pressed={target === x} onClick={() => setTarget(target === x ? "" : x)}>{x} <span className="count">{n(x)}</span></button>)}
+        </span>
+        {variants.length > 0 && (
+          <label className="sortby">Variant{" "}
+            <select value={variant} onChange={(e) => setVariant(e.target.value)}>
+              <option value="">All {variants.length}</option>
+              {variants.map((v) => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </label>
+        )}
+      </div>
+      <div className="hrows logruns" role="listbox" aria-label="Runs of this test with a log, newest first">
+        {rows.map((r) => (
+          <div key={id(r)} className="hrow" role="option" tabIndex={0} aria-selected={!!cur && id(r) === id(cur)}
+            onClick={() => setSel(id(r))} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSel(id(r)); } }}>
+            <StatusIcon r={r.result} />
+            <b className="ellipsis">{r.target}</b>
+            <span className="when">{when(r.started)}</span>
+            <span className="msg ellipsis" title={r.message}>{r.param !== null && <span className="tag mono">{r.param}</span>} {r.message}</span>
+            <span className="dur">{dur(r.seconds)}</span>
+            <Link to="/runs/$runId" params={{ runId: r.runId }} search={{ t: r.key, dt: "log" }} className="small" onClick={(e) => e.stopPropagation()}
+              title={`Open this test in run ${r.runId}`}>Open run</Link>
+          </div>
+        ))}
+        {!rows.length && <div className="tree-empty">No log for this filter.</div>}
+      </div>
+      <p className="faint xs" style={{ margin: "8px 0 0" }}>
+        {d.rows.length + d.more} run{d.rows.length + d.more === 1 ? "" : "s"} of this test have a log{d.more ? ` (the newest ${d.rows.length} are listed)` : ""}.
+        {d.withoutLog > 0 && ` ${d.withoutLog} earlier run${d.withoutLog === 1 ? "" : "s"} of it have none: they came before 26 Nov 2026 or ran with -p no:poc_testlog.`}
+      </p>
+      {cur && (
+        <div className="section">
+          <div className="sh">
+            <StatusIcon r={cur.result} />
+            <h3>{cur.target} · {when(cur.started)}</h3>
+            {cur.param !== null && <span className="tag mono">{cur.param}</span>}
+            <span className="faint small mono ellipsis">{cur.runId}</span>
+          </div>
+          <TestLogPanel runId={cur.runId} testKey={cur.key} hasLog runHasLogs />
+        </div>
+      )}
+    </>
+  );
+}
+
 function CatalogDetail({ t, targets, nav }: { t: CatalogTest; targets: string[]; nav: { index: number; total: number; prev: (() => void) | null; next: (() => void) | null } }) {
   const openSheet = useRunSheet();
+  const logs = useCatalogLogs(t, true);
+  const [tab, setTab] = useState<"overview" | "logs">("overview");
   const key = keyOf(t);
   const labels: [string, string][] = [
     ["Track", t.markers.find((m) => ["l2", "l3", "acl", "counters"].includes(m))?.toUpperCase() ?? "—"],
@@ -86,20 +165,29 @@ function CatalogDetail({ t, targets, nav }: { t: CatalogTest; targets: string[];
         <span>{t.level} · {t.kind}</span>
         <button type="button" className="btn sm ghost" style={{ marginLeft: "auto" }} onClick={() => openSheet({ what: "pick", tests: [key] })}><I.play />Run this test…</button>
       </div>
-      <div className="section" style={{ marginTop: 0 }}>
-        <div className="sh"><h3>What it checks</h3></div>
-        <div className="purpose">{t.purpose ?? <span className="faint">No description in the test.</span>}</div>
-      </div>
-      <div className="section">
-        <div className="sh"><h3>Labels</h3><span className="count">{labels.length}</span></div>
-        <div className="labels">
-          {labels.map(([k, v]) => [<span key={`${k}-k`} className="k">{k}</span>, <span key={`${k}-v`} className="v"><span className={`tag${k === "File" || k === "Class" ? " mono" : ""}`} title={v}>{v}</span></span>])}
-        </div>
-      </div>
-      <div className="section">
-        <div className="sh"><h3>Results by target</h3><span className="faint small">last 20 runs that ran it, oldest first</span></div>
-        <HistoryRows t={t} targets={targets} />
-      </div>
+      <Tabs.Root value={tab} onValueChange={(v) => setTab(v as "overview" | "logs")}>
+        <Tabs.List className="tabs" aria-label="About this test">
+          <Tabs.Trigger value="overview">Overview</Tabs.Trigger>
+          <Tabs.Trigger value="logs">Logs <span className="count">{logs.data ? logs.data.rows.length + logs.data.more : "…"}</span></Tabs.Trigger>
+        </Tabs.List>
+        <Tabs.Content value="overview">
+          <div className="section" style={{ marginTop: 0 }}>
+            <div className="sh"><h3>What it checks</h3></div>
+            <div className="purpose">{t.purpose ?? <span className="faint">No description in the test.</span>}</div>
+          </div>
+          <div className="section">
+            <div className="sh"><h3>Labels</h3><span className="count">{labels.length}</span></div>
+            <div className="labels">
+              {labels.map(([k, v]) => [<span key={`${k}-k`} className="k">{k}</span>, <span key={`${k}-v`} className="v"><span className={`tag${k === "File" || k === "Class" ? " mono" : ""}`} title={v}>{v}</span></span>])}
+            </div>
+          </div>
+          <div className="section">
+            <div className="sh"><h3>Results by target</h3><span className="faint small">last 20 runs that ran it, oldest first</span></div>
+            <HistoryRows t={t} targets={targets} />
+          </div>
+        </Tabs.Content>
+        <Tabs.Content value="logs"><CatalogLogs key={key} t={t} /></Tabs.Content>
+      </Tabs.Root>
     </div>
   );
 }

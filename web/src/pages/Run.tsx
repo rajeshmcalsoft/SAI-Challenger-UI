@@ -1,20 +1,24 @@
 // A finished run (design §6.4), laid out like Allure Report 3's report page: header with the donut, a Report switch
-// (Results / Charts, A6), tabs with counts (Results · Causes · Gates · Run log), a stats row, search, filters,
-// sorting and the test tree; a test opens beside the list (split, A2) or in its place (full).
+// (Results / Charts, A6), tabs with counts (Results · Causes · Gates · Test logs · Console), a stats row, search,
+// filters, sorting and the test tree; a test opens beside the list (split, A2) or in its place (full).
 import * as Tabs from "@radix-ui/react-tabs";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useCharts, useRun, type RunFull, type TestRow } from "../api";
+import { logFileUrl, useCharts, useRun, useRunLogs, type RunFull, type TestRow } from "../api";
 import { DurationHistogram, RunTimes, Stability, StatusDynamics, Transitions } from "../charts";
 import { NO_FILTERS, TestTree, buildTree, flatLeaves, matches, statusOf, type Filters, type GroupBy, type MarkFilter, type SortBy, type StatusFilter } from "../components/TestTree";
-import { TestDetail } from "../components/TestDetail";
+import { paint } from "../components/LogView";
+import { TestDetail, type DetailTab } from "../components/TestDetail";
 import { I } from "../icons";
 import { useRunSheet } from "../RunSheet";
 import { CopyButton, Crumbs, Donut, Empty, Failed, Help, Loading, StatusIcon, Strip, Ticks, duration, useLocal, whenLong, type Crumb } from "../ui";
 import { ATTENTION, GROUP_ORDER, passRate, type Result } from "../vocab";
 
-export type RunSearch = { t?: string; view?: "results" | "charts"; tab?: "results" | "causes" | "gates" | "log" };
+export type RunSearch = {
+  t?: string; view?: "results" | "charts"; tab?: "results" | "causes" | "gates" | "testlogs" | "console";
+  dt?: Exclude<DetailTab, "overview">; // the selected test's tab, so a link can open a test straight on its log
+};
 
 export function tileText(target: string) {
   const core = target.replace(/^sai/, "").split(/[-_]/);
@@ -182,7 +186,9 @@ function ExportMenu({ run }: { run: RunFull }) {
       <div className="mh">Files run_poc.sh wrote</div>
       {run.html && <a href={`${base}/report/html`} target="_blank" rel="noreferrer"><I.external />pytest HTML report</a>}
       <a href={`${base}/report/xml`} target="_blank" rel="noreferrer"><I.external />JUnit XML</a>
-      {run.job && <a href={`/api/jobs/${encodeURIComponent(run.job.jobId)}/console.txt`} target="_blank" rel="noreferrer"><I.external />Console log</a>}
+      {run.logs && <a href={logFileUrl(run.id, "index")} target="_blank" rel="noreferrer"><I.external />Test logs: the index</a>}
+      {run.logs && <a href={logFileUrl(run.id, "rec")} target="_blank" rel="noreferrer"><I.external />Every SAI call (.rec)</a>}
+      {run.job && <a href={`/api/jobs/${encodeURIComponent(run.job.jobId)}/console.txt`} target="_blank" rel="noreferrer"><I.external />Console output</a>}
     </MenuButton>
   );
 }
@@ -313,10 +319,78 @@ function GatesTab({ run, onPick }: { run: RunFull; onPick: (key: string) => void
   );
 }
 
-function LogTab({ jobId }: { jobId: string }) {
+function TestLogsTab({ run, selected, onPick }: { run: RunFull; selected: string | null; onPick: (key: string) => void }) {
+  const q = useRunLogs(run.id, !!run.logs);
+  const openSheet = useRunSheet();
+  const poc = run.tests.filter((t) => !t.upstream && t.name !== "(collection)").map((t) => [t.module, t.cls, t.name].filter(Boolean).join("::"));
+  if (!run.logs) {
+    return (
+      <Empty icon={<I.file />}>
+        <div>This run has no test logs. run_poc.sh writes one plain-text log per test since 26 Nov 2026
+          (SAI-Challenger PR #22); this run is older, or ran with <code>-p no:poc_testlog</code>.</div>
+        {poc.length > 0 && (
+          <div style={{ marginTop: 12 }}>
+            <button type="button" className="btn sm" onClick={() => openSheet({ targets: [run.target], what: "pick", tests: poc })}>
+              <I.retry />Rerun the same {poc.length} tests on {run.target}…</button>
+          </div>
+        )}
+      </Empty>
+    );
+  }
+  if (q.isPending) return <Loading what="the test logs" />;
+  if (q.error || !q.data) return <Failed error={q.error} />;
+  const d = q.data;
+  const lines = (d.index ?? "").replace(/\n$/, "").split("\n");
+  const size = (n: number) => (n < 1024 ? `${n} B` : n < 2 ** 20 ? `${(n / 1024).toFixed(1)} kB` : `${(n / 2 ** 20).toFixed(1)} MB`);
+  return (
+    <>
+      <p className="section-note">
+        One plain-text log per test, written by run_poc.sh when the run ended, shown exactly as written. Click a test's
+        line in the index to open its log{run.logs.pcaps ? `; the ${run.logs.pcaps} traffic tests also have a pcap there` : ""}.
+        The logs are in <code>tests/poc/reports/{d.folder}/</code>; beside them, the index, every SAI call of the run in
+        sairedis.rec grammar, and the raw events every log is made from.
+      </p>
+      <div className="hrows logfiles">
+        {d.files.map((f) => (
+          <div key={f.kind} className="hrow" title={f.what}>
+            <I.file />
+            <b>{{ index: "Index", rec: "SAI calls", events: "Raw events" }[f.kind]}</b>
+            <span className="mono ellipsis small" title={f.file}>{f.file}</span>
+            <span className="dur">{size(f.size)}</span>
+            <span className="row" style={{ gap: 4 }}>
+              <a className="btn ghost sm" href={logFileUrl(run.id, f.kind)} target="_blank" rel="noreferrer">Open</a>
+              <a className="btn ghost sm" href={logFileUrl(run.id, f.kind, undefined, true)}>Download</a>
+            </span>
+          </div>
+        ))}
+      </div>
+      {d.unmatched.length > 0 && (
+        <div className="banner warn small" style={{ marginTop: 12 }}>
+          {d.unmatched.length} log{d.unmatched.length === 1 ? "" : "s"} couldn't be matched to a test in the JUnit report: {d.unmatched.join(", ")}
+        </div>
+      )}
+      <div className="section">
+        <div className="sh"><h3>Index</h3><span className="count">{d.count}</span><span className="faint small">· {d.files.find((f) => f.kind === "index")?.file}</span></div>
+        <div className="logtext">
+          {lines.map((ln, i) => {
+            const key = d.rows[String(i)];
+            return key
+              ? <span key={i} className="l pick" role="button" tabIndex={0} aria-selected={key === selected} title="Open this test's log"
+                  onClick={() => onPick(key)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(key); } }}>
+                  {paint(ln, "index", "", 0)}</span>
+              : <span key={i} className="l">{paint(ln, "index", "", 0)}</span>;
+          })}
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** The console of a run started from the UI: run_poc.sh's output as it printed it (the live run page's Console). */
+function ConsoleTab({ jobId }: { jobId: string }) {
   const q = useQuery({ queryKey: ["console", jobId], queryFn: async () => (await fetch(`/api/jobs/${encodeURIComponent(jobId)}/console.txt`)).text() });
   const [s, setS] = useState("");
-  if (q.isPending) return <Loading what="the console log" />;
+  if (q.isPending) return <Loading what="the console output" />;
   if (q.error) return <Failed error={q.error} />;
   const lines = s ? (q.data ?? "").split("\n").filter((l) => l.toLowerCase().includes(s.toLowerCase())) : null;
   return (
@@ -488,19 +562,22 @@ export function RunPage({ runId, search }: { runId: string; search: RunSearch })
             <Tabs.Trigger value="results">Results <span className={`count${attentionCount ? " bad" : ""}`}>{pocTests.length}</span></Tabs.Trigger>
             <Tabs.Trigger value="causes">Causes <span className="count">{run.causes.length}</span></Tabs.Trigger>
             <Tabs.Trigger value="gates">Gates <span className={`count ${run.gate.passed ? "good" : "bad"}`}>{run.gate.total - run.gate.failed}/{run.gate.total}</span></Tabs.Trigger>
-            {run.job && <Tabs.Trigger value="log">Run log</Tabs.Trigger>}
+            <Tabs.Trigger value="testlogs">Test logs <span className="count">{run.logs?.count ?? 0}</span></Tabs.Trigger>
+            {run.job && <Tabs.Trigger value="console" title="What run_poc.sh printed while this run went">Console</Tabs.Trigger>}
           </Tabs.List>
           <Tabs.Content value="results">{list}</Tabs.Content>
           <Tabs.Content value="causes">{causesList}</Tabs.Content>
           <Tabs.Content value="gates"><GatesTab run={run} onPick={(k) => go({ t: k, tab: "results" }, false)} /></Tabs.Content>
-          {run.job && <Tabs.Content value="log"><LogTab jobId={run.job.jobId} /></Tabs.Content>}
+          <Tabs.Content value="testlogs"><TestLogsTab run={run} selected={selected} onPick={(k) => go({ t: k, dt: "log" }, false)} /></Tabs.Content>
+          {run.job && <Tabs.Content value="console"><ConsoleTab jobId={run.job.jobId} /></Tabs.Content>}
         </Tabs.Root>
       )}
     </div>
   );
 
   const detail = showDetail && row ? (
-    <TestDetail runId={run.id} target={run.target} testKey={row.key} row={row} nav={nav} retries={run.retries} onOpen={(k) => go({ t: k }, false)} />
+    <TestDetail runId={run.id} target={run.target} testKey={row.key} row={row} nav={nav} retries={run.retries} onOpen={(k) => go({ t: k }, false)}
+      tab={search.dt ?? "overview"} onTab={(v) => go({ dt: v === "overview" ? undefined : v })} />
   ) : null;
 
   return (
