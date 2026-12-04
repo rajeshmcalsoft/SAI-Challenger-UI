@@ -42,6 +42,7 @@ Restarting the UI doesn't stop a test that is running.
 
 ## More
 
+- User guide: every page and feature, troubleshooting, FAQ: [docs/wiki](docs/wiki/README.md)
 - How it all works: [docs/HOW_THE_UI_WORKS.md](docs/HOW_THE_UI_WORKS.md)
 - Tests: `cd server && .venv/bin/pytest -q`
 - Develop with hot reload: `cd server && .venv/bin/sai-challenger-ui` (API on :8765), and in a second terminal
