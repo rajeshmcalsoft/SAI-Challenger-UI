@@ -4,6 +4,7 @@ Data only; wording of titles and help lives in the screens. Shared by the previe
 """
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import catalog, explain, profiles
 from .vocab import GROUP_ORDER, RANK, Result
@@ -148,16 +149,17 @@ def detail(run, t, cat, profile, hints, poc_dir):
     unrecorded = t.result in (Result.EXPECTED_GAP, Result.GAP_PASSES) and not t.upstream and recorded is None
     hint = hints.match(t.result, t.message, t.detail) if t.result is not Result.SKIPPED else None
 
+    file = ct.file if ct else f"{t.module}.py"  # an imported test is written in another file than its module
     line = None
     for m in re.finditer(r"(test_[A-Za-z0-9_]+)\.py:(\d+)", t.detail):
-        if m.group(1) == t.module:
+        if m.group(1) == Path(file).stem:
             line = int(m.group(2))
     if line is None and ct:
         line = ct.line
     source, location = [], None
-    path = poc_dir / f"{t.module}.py"
+    path = poc_dir / file
     if line is not None and path.is_file():
-        location = f"{t.module}.py:{line}"
+        location = f"{file}:{line}"
         if t.result in ATTENTION:
             src = path.read_text().splitlines()
             source = [(n + 1, src[n], n + 1 == line) for n in range(max(line - 3, 0), min(line + 2, len(src)))]

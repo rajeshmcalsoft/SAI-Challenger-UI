@@ -158,6 +158,33 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(vpp.expected[:2], ["test_poc_acl::TestPocAclDrop::test_poc_acl_drop_01_l2_configured",
                                             "test_poc_acl::TestPocAclDrop::test_poc_acl_drop_02_table_created"])
 
+    def test_imported_tests_run_through_the_importing_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            poc = _tree(Path(d))
+            (poc / "acl_tests").mkdir()
+            (poc / "acl_tests" / "test_acl.py").write_text(ACL)
+            names = [t.name for t in self.cat.tests if t.module == "test_poc_acl" and not t.cls]
+            (poc / "test_poc_acl.py").write_text(
+                "import pytest\npytestmark = [pytest.mark.acl]\n"
+                f"from .acl_tests.test_acl import {', '.join(['TestPocAclDrop', *names])}\n")
+            split = catalog.build(poc)
+            (poc / "test_poc_l2.py").write_text(L2 + "\nfrom .acl_tests.test_acl import *\n")
+            partial = catalog.build(poc)
+
+        def pick(cat, tests):
+            req = selection.Request.from_json({"targets": ["saivpp"], "what": "pick", "traffic": False, "tests": tests})
+            return selection.plan(req, cat, self.profs, lambda name: False, lambda name: None, [], "rajesh")[0]
+
+        step3 = ["test_poc_acl::TestPocAclDrop::test_poc_acl_drop_03_entries_created"]
+        before, after = pick(self.cat, step3), pick(split, step3)
+        self.assertEqual((after.args, after.expected, after.warnings), (before.args, before.expected, before.warnings))
+        self.assertEqual(len(after.args), 2)  # the step it needs is added
+        # A file with tests that can't be listed is never run whole: that would run tests nobody picked.
+        l2 = [f"test_poc_l2::{t.name}" for t in partial.tests if t.module == "test_poc_l2"]
+        self.assertEqual(pick(split, l2).args, ["poc_rajesh/test_poc_l2.py"])
+        self.assertEqual(len(pick(partial, l2).args), len(l2))
+        self.assertIn("The test list is incomplete. test_poc_l2.py", pick(partial, l2).warnings[0])
+
     def test_tracks_use_fixed_markers(self):
         vpp, _ = self.plan(what="tracks", tracks=["l2"], mld="off")
         self.assertEqual(vpp.args, ["poc_rajesh", "-m", "l2", "--traffic", "--mld-filter", "off"])

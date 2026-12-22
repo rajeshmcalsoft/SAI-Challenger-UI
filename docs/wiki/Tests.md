@@ -1,6 +1,6 @@
 # Tests
 
-**In short:** the whole test suite, read from `tests/poc/test_*.py`, with each target's latest result. Nothing runs
+**In short:** the whole test suite, read from `tests/poc/test_*.py` and the files they import tests from, with each target's latest result. Nothing runs
 on this page, so no lock is taken. Pick a test to see what it checks, how it did on each target, and every log of
 it.
 

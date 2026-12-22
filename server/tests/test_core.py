@@ -223,6 +223,64 @@ class CatalogTest(unittest.TestCase):
         titles = sorted(s.title for s in cat.scenarios)
         self.assertEqual(titles, ["ACL drop scenario", "ACL experiment"])
 
+    def test_imported_tests_are_listed_like_pytest_collects_them(self):
+        files = {
+            # L2 style: functions, with the marks and the order of the file that imports them
+            "test_poc_l2.py": "import pytest\nfrom ptf.testutils import send_packet\nfrom .lib.l2 import vlan\n"
+                              "pytestmark = [pytest.mark.l2, pytest.mark.traffic]\n"
+                              "def test_poc_l2_first(npu): pass\n"
+                              "from .l2_tests.test_vlan import (\n    test_poc_l2_vlan_b,\n    test_poc_l2_vlan_a,\n)\n"
+                              "def test_poc_l2_last(npu): pass\n",
+            "l2_tests/test_vlan.py": "import pytest\npytestmark = pytest.mark.acl\n\n"
+                                     "@pytest.mark.negative\n@pytest.mark.parametrize('v', ['0', '7'])\n"
+                                     "def test_poc_l2_vlan_a(npu, v):\n    \"\"\"A.\"\"\"\n"
+                                     "def test_poc_l2_vlan_b(npu): pass\ndef test_poc_l2_not_imported(npu): pass\n",
+            # ACL style: a class of steps, imported from tests/poc on the path and through the package
+            "test_poc_acl.py": "import pytest\nfrom acl_tests import TestPocAclDrop\npytestmark = [pytest.mark.acl]\n",
+            "acl_tests/__init__.py": "from .test_drop import TestPocAclDrop\n",
+            "acl_tests/test_drop.py": "class TestPocAclDrop:\n    @step('l2')\n    def test_poc_acl_drop_01_l2(self, st): pass\n"
+                                      "    @step('table', needs=['l2'])\n    def test_poc_acl_drop_02_table(self, st): pass\n",
+            # Steps without a class
+            "test_acl_exp.py": "from .exp_tests.test_steps import test_01_a, test_02_b, test_03_c\n",
+            "exp_tests/test_steps.py": "def test_01_a(st): pass\ndef test_02_b(st): pass\ndef test_03_c(st): pass\n",
+        }
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in files.items():
+                Path(d, name).parent.mkdir(exist_ok=True)
+                Path(d, name).write_text(text)
+            cat = catalog.build(d)
+        self.assertEqual((cat.problems, cat.partial), ([], set()))
+        l2 = [t for t in cat.tests if t.module == "test_poc_l2"]
+        self.assertEqual([t.name for t in l2],
+                         ["test_poc_l2_first", "test_poc_l2_vlan_b", "test_poc_l2_vlan_a", "test_poc_l2_last"])
+        a = l2[2]
+        self.assertEqual((a.file, a.line, a.markers, a.variants, a.purpose),
+                         ("l2_tests/test_vlan.py", 6, ["l2", "traffic", "negative"], ["0", "7"], "A."))
+        self.assertEqual(l2[0].file, "test_poc_l2.py")
+        steps = [t for t in cat.tests if t.cls == "TestPocAclDrop"]
+        self.assertEqual([(t.module, t.file, t.markers, t.step["needs"]) for t in steps],
+                         [("test_poc_acl", "acl_tests/test_drop.py", ["acl"], n) for n in ([], ["l2"])])
+        self.assertEqual({s.title: len(s.steps) for s in cat.scenarios}, {"ACL drop scenario": 2, "ACL experiment": 3})
+
+    def test_imports_that_hide_tests_are_reported(self):
+        sources = {
+            "from .more.test_x import *": "import them by name instead of *",
+            "from .more.test_x import test_a as test_b": "test_a is renamed to test_b",
+            "from .more.test_x import test_gone": "test_gone was not found",
+            "from .more.test_bad import test_a": "invalid syntax",
+        }
+        for line, expected in sources.items():
+            with self.subTest(line), tempfile.TemporaryDirectory() as d:
+                Path(d, "more").mkdir()
+                Path(d, "more", "test_x.py").write_text("def test_a(npu): pass\n")
+                Path(d, "more", "test_bad.py").write_text("def test_a(: pass\n")
+                Path(d, "test_poc_l2.py").write_text(f"{line}\ndef test_own(npu): pass\n")
+                cat = catalog.build(d)
+                self.assertEqual([t.name for t in cat.tests], ["test_own"])
+                self.assertEqual(len(cat.problems), 1)
+                self.assertIn(expected, cat.problems[0])
+                self.assertEqual(cat.partial, {"test_poc_l2"})
+
     def test_readable(self):
         r = catalog.readable
         self.assertEqual(r("test_poc_acl_table_create_remove"), "ACL table create and remove")

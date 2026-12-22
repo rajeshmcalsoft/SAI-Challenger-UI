@@ -143,7 +143,7 @@ function CatalogDetail({ t, targets, nav }: { t: CatalogTest; targets: string[];
   const key = keyOf(t);
   const labels: [string, string][] = [
     ["Track", t.markers.find((m) => ["l2", "l3", "acl", "counters"].includes(m))?.toUpperCase() ?? "—"],
-    ["File", `${t.module}.py:${t.line}`], ["Level", t.level], ["Kind", t.kind], ["Markers", t.markers.join(", ") || "none"],
+    ["File", `${t.file}:${t.line}`], ["Level", t.level], ["Kind", t.kind], ["Markers", t.markers.join(", ") || "none"],
     ["Needs", needs(t)],
   ];
   if (t.cls) labels.splice(2, 0, ["Class", t.cls]);
@@ -206,7 +206,7 @@ export function TestsPage({ selected }: { selected: string | null }) {
     return (q.data?.tracks ?? [])
       .filter((g) => !track || g.track === track)
       .map((g) => ({ ...g, tests: g.tests.filter((t) => {
-        const hay = `${t.title} ${t.name} ${t.module} ${t.scenario ?? ""} ${t.purpose ?? ""}`.toLowerCase().replaceAll("_", " ");
+        const hay = `${t.title} ${t.name} ${t.module} ${t.file} ${t.scenario ?? ""} ${t.purpose ?? ""}`.toLowerCase().replaceAll("_", " ");
         return words.every((w) => hay.includes(w.replaceAll("_", " ")));
       }) }))
       .filter((g) => g.tests.length);
@@ -233,13 +233,14 @@ export function TestsPage({ selected }: { selected: string | null }) {
       <div className="card-title">
         <h2>Tests</h2><span className="count">{q.data.total}</span>
         <Help label="About Tests">
-          <p>The suite as read from tests/poc/test_*.py: nothing is run or collected, so no lock is taken.</p>
+          <p>The suite as read from tests/poc/test_*.py, with the tests those files import: nothing is run or collected, so no lock is taken.</p>
           <p>Level: L1 checks the control plane only; L2 traffic sends packets and needs --traffic on a target that forwards them. Kind: a negative test checks that bad input is refused.</p>
           <p>The icons on the right are each target's latest result ({targets.join(", ")}); a parametrised test shows its worst variant. The bars count tests by their worst result on any target.</p>
         </Help>
         <span className="spacer" style={{ flex: 1 }} />
         <span className="faint small">{search || track ? `${order.length} matching` : `${q.data.names} with variants`}</span>
       </div>
+      {q.data.problems.map((p) => <div key={p} className="warn small" style={{ margin: "0 0 8px" }}>⚠ The test list is incomplete. {p}</div>)}
       <div className="searchbox"><I.search />
         <input ref={searchRef} className="search" type="search" placeholder="Find a test by title, ID, file or what it checks  ( / )" aria-label="Find a test" value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>

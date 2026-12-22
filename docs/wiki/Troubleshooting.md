@@ -39,6 +39,7 @@ target that is busy or stopped. When nothing here fits, read the server log:
 | `<target>: … It won't run.` | That target is blocked (container stopped, no container, no Docker). | See [Targets](#targets) above. |
 | `Nothing can run with these choices.` | Every chosen target is blocked, or nothing was chosen. | Change **Where** or **What**. |
 | `The last run on <target> has no failures to rerun.` | **Last run's failures** found nothing to rerun. | Choose something else under **What**. |
+| `The test list is incomplete. …` | A test file has a syntax error, or imports tests in a way the UI can't follow (`import *`, `import … as …`, a name that isn't there). | Fix the file and line it names. Import tests by name: `from .l3_tests.test_vrf import test_poc_l3_vrf_remove`. |
 | `… doesn't forward packets: its N traffic tests will be skipped.` | Traffic tests need a target that forwards packets. | Expected. Run traffic tests on saivpp. |
 
 ## During and after a run

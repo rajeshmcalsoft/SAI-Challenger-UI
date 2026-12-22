@@ -158,7 +158,8 @@ def _arguments(cat, mount, chosen):
     modules = list(dict.fromkeys(t.module for t in cat.tests))
     whole_tests = {i for i, j in picked if j == -1}
     full_modules = [m for m in modules
-                    if all(i in whole_tests for i, t in enumerate(cat.tests) if t.module == m)]
+                    if m not in cat.partial  # the file would also run tests that aren't listed, so weren't picked
+                    and all(i in whole_tests for i, t in enumerate(cat.tests) if t.module == m)]
     if modules and len(full_modules) == len(modules) and not cat.problems:
         return [mount]
     args, done_modules = [], set()
@@ -265,7 +266,7 @@ def plan(req, cat, profs, forwards, latest, runs, user, blocked=None):
     for name in req.targets:
         prof = profs[name]
         chosen, what, extra = _choose(req, cat, latest(name))
-        warnings = []
+        warnings = [f"The test list is incomplete. {p}" for p in cat.problems]
         if req.what == "failures" and not chosen:
             warnings.append(f"The last run on {name} has no failures to rerun.")
         added = _with_needs(cat, chosen) if req.what in ("pick", "failures") else []

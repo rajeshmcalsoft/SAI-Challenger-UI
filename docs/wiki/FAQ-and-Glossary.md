@@ -79,4 +79,4 @@ Click the sun icon at the top right. This browser remembers the choice.
 | **`.rec`** | Every SAI call of a run, in sairedis.rec grammar |
 | **`.events.jsonl`** | The raw events the test logs are made from |
 | **pcap** | The packets a traffic test captured |
-| **Catalogue** | The test suite as the UI reads it from `tests/poc/test_*.py` |
+| **Catalogue** | The test suite as the UI reads it from `tests/poc/test_*.py` and the files they import tests from |

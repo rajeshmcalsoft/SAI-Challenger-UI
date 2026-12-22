@@ -336,6 +336,8 @@ export interface CatalogTest {
   cls: string | null;
   name: string;
   title: string;
+  /** Where it is written, from tests/poc. Not `${module}.py` for a test imported from another file. */
+  file: string;
   line: number;
   level: string;
   kind: string;
@@ -353,6 +355,8 @@ export interface Catalogue {
   tracks: { track: string; tag: string; tests: CatalogTest[] }[];
   total: number;
   names: number;
+  /** Files or imports of tests the server couldn't read: their tests are missing from the list. */
+  problems: string[];
 }
 
 export type History = Record<string, { runs: { id: string; result: Result }[]; gap: { pattern: string; reason: string } | null }>;
