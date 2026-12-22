@@ -210,7 +210,7 @@ def labels(cat, t, run, ctx):
     ct = cat.find(t.module, t.cls, t.base)
     track = runview.track_of(cat, t)
     out = [["Track", track]]
-    out.append(["File", f"{t.module}.py:{ct.line}" if ct else f"{t.module}.py"])
+    out.append(["File", f"{ct.file}:{ct.line}" if ct else f"{t.module}.py"])
     if t.cls:
         out.append(["Class", t.cls])
     if ct:
@@ -514,13 +514,14 @@ def catalogue(state, cat, latest):
                 }
             sc = cat.scenario_of(t)
             rows.append({
-                "module": t.module, "cls": t.cls, "name": t.name, "title": t.title, "line": t.line, "level": t.level,
+                "module": t.module, "cls": t.cls, "name": t.name, "title": t.title, "file": t.file, "line": t.line, "level": t.level,
                 "kind": t.kind, "markers": t.markers, "variants": t.variants, "portsNeeded": t.ports_needed,
                 "purpose": t.purpose, "step": catalog.step_number(t.name) if sc else None,
                 "scenario": sc.title if sc else None, "results": results,
             })
         tracks.append({"track": track, "tag": catalog.TRACK_TAG.get(track, track), "tests": rows})
-    return {"targets": targets, "tracks": tracks, "total": len(cat.tests), "names": len(cat.all_names())}
+    return {"targets": targets, "tracks": tracks, "total": len(cat.tests), "names": len(cat.all_names()),
+            "problems": cat.problems}
 
 
 # ---------------------------------------------------------------------------------------------- runs from the UI

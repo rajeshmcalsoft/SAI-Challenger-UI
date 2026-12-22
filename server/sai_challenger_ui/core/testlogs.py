@@ -8,7 +8,8 @@ Beside each <run>.xml the recorder (tests/poc/lib/testlog.py) and the renderer (
   <run>.events.jsonl    the raw events the files above are made from
 
 A log is matched to its JUnit test by the TEST and FILE lines at its top (pytest name with parameters, and the
-module), not by its file name. The UI shows the files exactly as written; only paths found by the scan are served.
+module), not by its file name. A test imported from another file is matched by its run position and name.
+The UI shows the files exactly as written; only paths found by the scan are served.
 """
 import re
 from dataclasses import dataclass, field
@@ -93,7 +94,10 @@ def parse_head(path):
 
 def match(logs, tests):
     """Set each log's key to the JUnit test with the same module and name; the run position decides a tie
-    (the same function name in two classes of one module)."""
+    (the same function name in two classes of one module).
+
+    A test imported into the collected file has a FILE line that names the file it is written in, while JUnit
+    names the collecting file. Its log is matched by run position, only when the test there has the same name."""
     by_ident = {}
     for pos, t in enumerate(tests, 1):
         if t.name != "(collection)":
@@ -101,6 +105,8 @@ def match(logs, tests):
     for log in logs:
         found = by_ident.get((log.module, log.name), [])
         if not found:
+            if log.number and log.number <= len(tests) and tests[log.number - 1].name == log.name:
+                log.key = tests[log.number - 1].key
             continue
         log.key = next((t.key for pos, t in found if pos == log.number), found[0][1].key)
 

@@ -42,7 +42,7 @@ class AppState:
         out = []
         for path in sorted(paths):
             try:
-                out.append((path.name, path.stat().st_mtime_ns))
+                out.append((str(path), path.stat().st_mtime_ns))
             except OSError:
                 pass
         return tuple(out)
@@ -76,11 +76,13 @@ class AppState:
     def catalogue(self):
         with self._lock:
             runs = self.runs()
-            sig = (self._signature(self.s.poc_dir.glob("test_*.py")), len(runs))
-            if sig != self._cat_sig:
+            found = set(self.s.poc_dir.glob("test_*.py"))
+            # the files it imports tests from count too: they are known once it is built
+            sig = (self._signature(found | self._cat.files) if self._cat else None, len(runs))
+            if self._cat is None or sig != self._cat_sig:
                 self._cat = catalog.build(self.s.poc_dir)
                 catalog.merge_history(self._cat, runs)
-                self._cat_sig = sig
+                self._cat_sig = (self._signature(found | self._cat.files), len(runs))
             return self._cat
 
     def gate_rules(self):

@@ -155,6 +155,23 @@ class ScanTest(unittest.TestCase):
         self.assertEqual((logs.index.name, logs.rec.name, logs.events.name),
                          ("saivpp-1117-1033_index.log", f"{RUN}.rec", f"{RUN}.events.jsonl"))
 
+    def test_imported_test_matches_by_position_and_name(self):
+        def scan_with(path, n):
+            log = self.dir / RUN / "saivpp-1117-1033_01_test_poc_l2_vlan_readback.log"
+            log.write_text(log_text("test_poc_l2_vlan_readback", path, n, "Pass"))
+            return testlogs.scan(self.dir / RUN, self.run)
+
+        key = "test_poc_l2::test_poc_l2_vlan_readback"
+        before = {k: x.path.name for k, x in testlogs.scan(self.dir / RUN, self.run).by_key.items()}
+        logs = scan_with("l2_tests/test_vlan.py:4", 1)  # written in one file, collected through test_poc_l2.py
+        self.assertEqual({k: x.path.name for k, x in logs.by_key.items()}, before)
+        path = self.dir / RUN / "saivpp-1117-1033_07_test_poc_acl_drop_01_l2_configured.log"
+        path.write_text(log_text("test_poc_acl_drop_01_l2_configured", "acl_tests/test_drop.py:3", 7, "Pass"))  # a class
+        self.assertEqual({k: x.path.name for k, x in testlogs.scan(self.dir / RUN, self.run).by_key.items()}, before)
+        for n in (0, 2, 999):  # another test, or none, at that position: never guess
+            self.assertNotIn(key, scan_with("l2_tests/test_vlan.py:4", n).by_key)
+        self.assertIn(key, scan_with("test_poc_l2.py:4", 2).by_key)  # same module: the name alone still decides
+
     def test_index_rows_open_their_tests(self):
         logs = testlogs.LogIndex().of(self.run)
         rows = testlogs.index_rows(INDEX, logs)
